@@ -1,0 +1,32 @@
+name: Build Digino macOS
+on:
+  workflow_dispatch:
+    inputs:
+      mtproto_host:
+        description: "Custom Digino MTProto Server Host/IP"
+        required: false
+        default: "mtproto.digino.app"
+      mtproto_port:
+        description: "Custom MTProto Port"
+        required: false
+        default: "443"
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Apply Custom Digino Server Config
+        run: python3 scripts/apply-digino-server.py "${{ github.event.inputs.mtproto_host || 'mtproto.digino.app' }}" "${{ github.event.inputs.mtproto_port || '443' }}"
+      - name: Build Digino macOS Workspace
+        run: |
+          xcodebuild -workspace Telegram-Mac.xcworkspace -scheme Telegram -configuration Release CODE_SIGNING_ALLOWED=NO build
+      - name: Upload Digino macOS App
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: digino-macos-app
+          path: "**/Build/Products/Release/*.app"
+          if-no-files-found: ignore
