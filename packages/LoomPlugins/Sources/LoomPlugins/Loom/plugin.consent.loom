@@ -1,0 +1,28 @@
+import "./plugin.parts.loom"
+meta presentation = "modal"
+meta titleState = "heading"
+meta closeButton = true
+meta button = "Plugins.Confirm"
+meta buttonState = "button"
+meta width = 380
+
+state heading = ""
+state detail = ""
+state primary = ""
+state destructive = false
+state grants = []
+state button = ["title": "Plugins.Confirm", "destructive": false]
+
+on appear() { button = ["title": primary, "destructive": destructive] }
+on primary() { emit("accept") }
+
+Screen {
+    if detail != "" {
+        Text(detail).font(.body).color(.text).textAlign(.center).padding(h: pageInset, top: 4).fillWidth().id("detail")
+    }
+    if grants.count > 0 {
+        SectionGap()
+        PluginGrantToggles(entries: grants)
+    }
+    SectionGap()
+}

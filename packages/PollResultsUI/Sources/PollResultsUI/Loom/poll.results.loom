@@ -1,0 +1,193 @@
+meta presentation = "modal"
+meta closeButton = true
+meta analytics = "chat.poll_results"
+meta titleState = "title"
+meta subtitleState = "subtitle"
+meta ready = "data"
+
+import pollResults
+import ui
+
+state data = nil from pollResults.state()
+state quiz = false
+state total = nil
+state ballot = []
+state focus = nil
+state title = ""
+state subtitle = ""
+state expanded = [:]
+
+func voteCount(n) = quiz ? l10n("Chat.Quiz.TotalVotes_other", n) : l10n("Chat.Poll.TotalVotes1_other", n)
+func percentParts(option, total) {
+    let ratio = option.voteRatio ?? 0
+    let percent = ratio < 0 ? ceil(ratio) : floor(ratio)
+    return ["percent": percent, "remainder": (option.votes ?? 0) * 100 - percent * (total ?? 0)]
+}
+func remainderGroup(item) = "\(item.remainder):\(item.percent)"
+func awardGroup(result, key, group) {
+    let size = count(group)
+    return first(group).remainder == 0 ? ["left": 0, "awarded": result.awarded] :
+        size > result.left ? result :
+        ["left": result.left - size, "awarded": result.awarded + [key]]
+}
+func distributeRemainders(items, left) {
+    let ordered = sortBy(sortBy(items, "percent"), item => -item.remainder)
+    let groups = groupBy(ordered, item => remainderGroup(item))
+    let keys = unique(map(ordered, item => remainderGroup(item)))
+    let result = reduce(keys, ["left": left, "awarded": []], (result, key) => awardGroup(result, key, groups[key]))
+    return map(items, item => item.percent + (contains(result.awarded, remainderGroup(item)) ? 1 : 0))
+}
+func percentages(options, total) {
+    let items = map(options, option => percentParts(option, total))
+    let left = 100 - sum(items, "percent")
+    return (total ?? 0) > 0 && left > 0 && left <= count(items) ? distributeRemainders(items, left) : map(items, "percent")
+}
+func visible(page, open) {
+    let voters = page.voters ?? []
+    return open || (!page.canLoadMore && count(voters) <= 15) ? voters : slice(voters, 0, 10)
+}
+func placeholderCount(o) = o.votes > 14 ? 10 : o.votes
+func showsPlaceholders(page) = count(page.voters) == 0 && (!page.loaded || page.loading)
+func remaining(o, page, visibleCount, placeholders) = placeholders ? o.votes - placeholderCount(o) :
+    max(0, (page.canLoadMore ? (page.count ?? o.votes) : count(page.voters)) - visibleCount)
+func rows(o, first, percent) = [
+    ["id": "gap-" + o.id, "kind": "gap", "first": first],
+    ["id": "option-" + o.id, "kind": "header", "option": o, "percent": percent],
+    ["id": "voters-" + o.id, "kind": "voters", "option": o]
+]
+func ballotRows(choices, total) {
+    let percents = percentages(choices, total)
+    return reduce(choices, [], (list, choice, index) =>
+        (choice.votes ?? 0) > 0 ? list + rows(choice, index == 0, percents[index]) : list)
+}
+component PollText(spans, size, lines, id) {
+    if data.canCopy {
+        Text(spans: spans).font(size: size).color(.listGray).lineLimit(lines).selectable().id(id)
+    } else {
+        Text(spans: spans).font(size: size).color(.listGray).lineLimit(lines).id(id)
+    }
+}
+
+component OptionHeader(option, id, percent, open) {
+    HStack(spacing: 0) {
+        PollText(spans: option.text, size: 11.5, lines: 1, id: "answer-" + option.id)
+        Text(" — \(percent)%").font(.caption).color(.listGray).lineLimit(1).priority(1)
+        Spacer().frame(width: 14)
+        Spacer()
+        if open {
+            Text(l10n("PollResults.Collapse")).font(.caption).color(.listGray).lineLimit(1).textAlign(.center).priority(1).markdown()
+                .onLink { expanded[option.id] = false }.id("collapse-" + option.id)
+        } else {
+            Text(voteCount(option.votes)).font(.caption).color(.listGray).lineLimit(1).textAlign(.center).priority(1)
+        }
+    }.pixelCenter("round").padding(h: 34).frame(height: 30).fillWidth().background(.background).id(id)
+        .onMenu { emit("copyMenu", option.id) }
+}
+
+component Placeholder() {
+    HStack(spacing: 10) {
+        Circle().fill(.surface).frame(width: 32, height: 32)
+        Rect().fill(.surface).frame(width: 50, height: 10).cornerRadius(5)
+        Rect().fill(.surface).frame(width: 50, height: 10).cornerRadius(5)
+        Spacer()
+    }.padding(leading: 10).frame(height: 46).fillWidth().accessibility(l10n("VoiceOver.Common.Loading"))
+}
+
+component MoreVoters(option, count, enabled) {
+    Row(id: "more-" + option.id, height: 41, enabled: enabled) {
+        ZStack(alignment: .leading) {
+            Image(enabled ? "icon.chatSearchUp" : "icon.chatSearchUpDisabled").mask("thumb").margin(leading: 4)
+        }.frame(width: 52)
+        Text(l10n("PollResults.LoadMore_other", count)).font(.row).color(enabled ? .accent : .secondary).lineLimit(1).margin(top: -1)
+        Spacer()
+    }.pixelCenter("round").onTap { if enabled { emit("moreVoters", option.id) } }
+}
+
+component Voters(option, open) {
+    let page = data.pages[option.id]
+    let voters = visible(page, open)
+    let visibleCount = count(voters)
+    let canLoadMore = page.canLoadMore
+    let placeholders = showsPlaceholders(page)
+    let more = remaining(option, page, visibleCount, placeholders)
+    if placeholders {
+        Card(trailing: 0) {
+            for index in range(placeholderCount(option)) key index { Placeholder().id("placeholder-\(option.id)-\(index)") }
+            if more > 0 { MoreVoters(option: option, count: more, enabled: false) }
+        }
+    } else if visibleCount > 0 {
+        Card(trailing: 0) {
+            List(spacing: 0) {
+                for voter, index in voters key voter.id {
+                    let id = "voter-\(option.id)-\(voter.id)"
+                    let trust = voter.trustKey == "" ? "" : l10n(voter.trustKey)
+                    PeerRow(id: id, avatar: voter.avatar, title: voter.name, value: voter.date, badge: voter.badge, mark: voter.mark, markWidth: voter.markWidth, leftMark: voter.leftMark, trust: trust, height: 46, photo: 32)
+                        .onTap { ui.done(voter.id) }
+                    if index < visibleCount - 1 || canLoadMore {
+                        RowSeparator(inset: voter.leftMark == "" ? 42 : 60)
+                    } else {
+                        Spacer().frame(height: 1)
+                    }
+                }
+            }
+            if more > 0 && canLoadMore {
+                if page.loading && open {
+                    LoadingRow(height: 42).id("loading-" + option.id)
+                } else {
+                    MoreVoters(option: option, count: more, enabled: true)
+                }
+            }
+        }
+        if more > 0 && !canLoadMore {
+            MoreVoters(option: option, count: more, enabled: true)
+                .background(.card).cornerRadius(bottomLeading: 20, bottomTrailing: 20).clip().margin(h: pageInset)
+        }
+    }
+}
+
+on appear() {
+    title = quiz ? "PollResults.Title.Quiz" : "PollResults.Title.Poll"
+    subtitle = voteCount(total ?? 0)
+    if focus != nil { ui.reveal("option-" + focus) }
+}
+
+on copyMenu(id) {
+    if data.canCopy { ui.menu("copyField", [["title": l10n("Text.Copy"), "id": id, "icon": "menu_copy"]]) }
+}
+
+on copyField(id) {
+    if data.canCopy { pollResults.copy(id) }
+}
+
+on moreVoters(id) {
+    let choice = find(ballot, o => o.id == id && (o.votes ?? 0) > 0)
+    if data != nil && choice != nil {
+        let page = data.pages[id]
+        let voters = visible(page, expanded[id] ?? false)
+        if !showsPlaceholders(page) && remaining(choice, page, count(voters), false) > 0 {
+            expanded[id] = true
+            if page.canLoadMore && !page.loading { pollResults.loadMore(id) }
+        }
+    }
+}
+
+ScrollView {
+    if data != nil {
+        SectionGap().frame(height: 20)
+        VStack(alignment: .leading) {
+            PollText(spans: data.question, size: 18, lines: 0, id: "question-text")
+        }.padding(h: pageInset, top: 4, bottom: 2).fillWidth().id("question").onMenu { emit("copyMenu", "question") }
+        List(spacing: 0) {
+            for row in ballotRows(ballot, total) key row.id {
+                if row.kind == "gap" {
+                    SectionGap().frame(height: row.first ? 16 : 20)
+                } else if row.kind == "header" {
+                    OptionHeader(option: row.option, id: row.id, percent: row.percent, open: expanded[row.option.id] ?? false).sticky()
+                } else {
+                    Voters(option: row.option, open: expanded[row.option.id] ?? false)
+                }
+            }
+        }
+        SectionGap()
+    }
+}.background(.background).fillHeight()

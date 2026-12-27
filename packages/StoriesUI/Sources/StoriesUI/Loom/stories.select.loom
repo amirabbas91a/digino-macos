@@ -1,0 +1,104 @@
+title "SelectStory.Title"
+meta presentation = "modal"
+meta button = "SelectStory.Accept"
+meta closeButton = true
+meta width = 380
+meta height = 0
+meta returnKey = "primary"
+meta analytics = "stories.album_picker"
+meta ready = "data"
+meta widthState = "width"
+
+import format
+import storySelect
+import ui
+
+state data = nil from storySelect.state()
+state width = 380
+
+func isReady() = data.folderId > 0 && data.folderId <= 2147483647 &&
+    data.list.isCached == false && data.album.isCached == false && data.album.hasMore == false &&
+    data.list.peerId == data.peerId && data.album.peerId == data.peerId
+
+func isLoading() = data.list == nil || data.album == nil || data.list.isLoading || data.album.isLoading
+
+on primary() {
+    storySelect.submit("submitted")
+}
+
+on submitted(status) {
+    if status == "done" {
+        ui.done(nil)
+    } else if status == "limit" {
+        ui.toast(l10n("SelectStory.LimitReached"))
+    }
+}
+
+on limitReached() {
+    ui.toast(l10n("SelectStory.LimitReached"))
+}
+
+on scrollEnd() {
+    storySelect.loadMore()
+}
+
+func spokenValue(story) = story.seenCount == nil ? (story.spokenDuration ?? "")
+    : (story.spokenDuration == nil ? "" : story.spokenDuration + ", ") + l10n("Story.MyInput.Views_other", story.seenCount)
+
+component SelectStoryTile(story, smoothText, tileWidth, tileHeight, storyLabel) {
+    ZStack(alignment: .topLeading) {
+        if story.hasThumbnail {
+            Image("storyTile:" + story.id).fillWidth().fillHeight().margin(trailing: 1).contentMode("stretch").alignSelf(.topLeading)
+            if story.duration != nil {
+                Text(padStart(format.duration(story.duration), 5, "0")).font(size: 10).color(.white).lineLimit(1)
+                    .smoothFonts(smoothText).padding(h: 6, top: smoothText ? 4 : 3.5, bottom: smoothText ? 2 : 2.5)
+                    .background(.black, opacity: 0.6).cornerRadius(story.streamable ? 8 : 9.5)
+                    .margin(leading: 5, top: 5).id("duration.\(story.id)")
+            }
+            if story.seenCount != nil {
+                HStack(spacing: 5) {
+                    Image("icon.storySearchViews")
+                    Text(story.views).font(size: 11).color(.white).lineLimit(1).smoothFonts(smoothText)
+                }.justify(.start).padding(leading: 10).frame(height: 20).fillWidth().pixelCenter("round").alignSelf(.bottomLeading)
+                    .gradient(colors: [color("black@0.25", opacity: 0), "black@0.25", "black@0.25"], angle: 90, stops: [0, 0.7, 1])
+                    .id("views.\(story.id)")
+            }
+        } else {
+            Text { Span(l10n("MediaCell.Unsupported")).italic() }
+                .font(size: 12).color(.listGray).frame(maxWidth: tileWidth - 10).alignSelf(.center)
+        }
+        if story.live { Image("icon.storySearchLivePhoto").margin(leading: 5, top: 5).id("live.\(story.id)") }
+        Checkbox(selected: story.membershipOverride ?? story.albumMember, selectedImage: "icon.chatGroupToggleSelected", unselectedImage: "icon.chatGroupToggleUnselected", role: "none")
+            .margin(top: 5, trailing: 5).alignSelf(.topTrailing).id("select.\(story.id)")
+    }.frame(width: tileWidth, height: tileHeight).id(story.id).pressOpacity(1)
+        .accessibility(storyLabel + story.date, role: "button", value: spokenValue(story), selected: story.membershipOverride ?? story.albumMember)
+        .onTap { storySelect.toggle("limitReached", story.id) }
+}
+
+Screen {
+    if isReady() {
+        let smoothText = data.backingScale == 1
+        let storyLabel = l10n("VoiceOver.Common.Story") + ", "
+        let baseTileWidth = (width - 40 - 3 * 2) / 3
+        let tileWidth = ceil(baseTileWidth) + 2
+        let tileHeight = ceil(baseTileWidth * 1.36) + 2
+        Card(trailing: 0) {
+            List(spacing: 0) {
+                for row in range(ceil(count(data.items) / 3.0)) key data.items[row * 3].id {
+                    HStack(spacing: 0) {
+                        for story in slice(data.items, row * 3, row * 3 + 3) key story.id {
+                            SelectStoryTile(story: story, smoothText: smoothText, tileWidth: tileWidth, tileHeight: tileHeight, storyLabel: storyLabel)
+                        }
+                    }.justify(.start).align(.top).frame(height: tileHeight + 1).id("row:\(row)")
+                }
+            }
+        }
+    } else if isLoading() {
+        LoadingState().frame(height: 120).id("loading").accessibility(l10n("VoiceOver.Common.Loading"))
+    } else {
+        Card {
+            ActionRow(title: l10n("Login.ConnectionError.TryAgain"), id: "retry", color: "accent")
+                .onTap { storySelect.retry() }
+        }
+    }
+}

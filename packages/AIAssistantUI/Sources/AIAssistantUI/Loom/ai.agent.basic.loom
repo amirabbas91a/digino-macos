@@ -1,0 +1,77 @@
+title "AIAssistant.SidebarController.EditAgentTitle"
+meta presentation = "modal"
+meta button = "AIAssistant.SidebarController.Save"
+meta closeButton = true
+meta returnKey = "primary"
+meta width = 400
+
+import aiAgentEditor
+import ui
+
+state creating = false
+state name = ""
+state instructions = ""
+state agentId = nil
+state callAgentId = nil
+state callNotesSupported = false
+state callNotes = nil
+state showsCallNotes = nil
+state otherCallAgent = false
+state saving = false
+
+func isCallAgent() = agentId != nil && agentId == callAgentId
+func callNotesEnabled() = callNotes ?? isCallAgent()
+func showsCallNotesSwitch() = showsCallNotes ?? (callNotesSupported && isCallAgent())
+
+on primary() {
+    if trim(name) == "" {
+        ui.shake("name")
+    } else if trim(instructions) == "" {
+        ui.shake("instructions")
+    } else if !saving {
+        saving = true
+        aiAgentEditor.save(trim(name), trim(instructions), callNotesEnabled())
+    }
+}
+
+on open(id) {
+    if id == "create" {
+        if trim(name) == "" {
+            ui.shake("name")
+        } else if trim(instructions) == "" {
+            ui.shake("instructions")
+        } else if !saving {
+            saving = true
+            aiAgentEditor.save(trim(name), trim(instructions), callNotesEnabled())
+        }
+    }
+}
+
+on saved(error) {
+    saving = false
+    if error == nil {
+        ui.done(true)
+    } else {
+        ui.info(error)
+    }
+}
+
+Screen {
+    SectionGap()
+    Header(text: l10n("AIAssistant.SidebarController.NameHeader"))
+    Card { InputRow(text: $name, id: "name", placeholder: l10n("AIAssistant.SidebarController.NamePlaceholder"), limit: 60) }
+    SectionGap()
+    Header(text: l10n("AIAssistant.SidebarController.InstructionsHeader"))
+    Card { InputRow(text: $instructions, id: "instructions", placeholder: l10n("AIAssistant.SidebarController.InstructionsPlaceholder"), limit: 8000) }
+    Footer(text: l10n("AIAssistant.SidebarController.AgentUsage"))
+    SectionGap()
+    if showsCallNotesSwitch() {
+        Card { SwitchRow(title: l10n("AIAssistant.SidebarController.ListenToCalls"), on: callNotesEnabled(), id: "call_notes").onTap { callNotes = !callNotesEnabled() } }
+        Footer(text: l10n("AIAssistant.SidebarController.CallRecordingInfo") + (otherCallAgent && callNotesEnabled() ? l10n("AIAssistant.SidebarController.ReplacesCallAgent") : ""))
+        SectionGap()
+    }
+    if creating {
+        Card { ActionRow(title: l10n("AIAssistant.SidebarController.CreateAgent"), id: "create", color: "accent") }
+        SectionGap()
+    }
+}

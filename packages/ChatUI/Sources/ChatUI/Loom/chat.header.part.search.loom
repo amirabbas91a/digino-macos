@@ -1,0 +1,226 @@
+import chatHeader
+import "./chat.header.part.common.loom"
+
+func searchPixelFloor(value, scale) = floor(value * scale) / scale
+
+func searchRowButtons(p) {
+    let buttons = p.leading + p.trailing
+    let countAfter = last(p.leading).id
+    return p.count.width > 0 && countAfter != nil
+        ? reduce(buttons, [], (rows, button) => rows + (button.id == countAfter ? [button, ["id": "count"]] : [button]))
+        : buttons
+}
+
+component HeaderSearchToken(t, scale, ns) {
+    if t.kind == "tag" {
+        ZStack(alignment: .topLeading) {
+            Image(partImage(ns, t.bg)).frame(width: t.w, height: t.h)
+            if t.emoji != "" {
+                Image(partImage(ns, t.emoji)).frame(width: 14, height: 14).margin(leading: 5, top: searchPixelFloor((t.h - 14) / 2, scale))
+            }
+        }.frame(width: t.w, height: t.h).margin(leading: t.x, top: t.y).transition("fade/0.2|fade/0.2").id(ns + "token.tag")
+    } else {
+        ZStack(alignment: .topLeading) {
+            Rect().background("surface").frame(width: t.w, height: t.h).id(ns + "token." + t.kind + ".box")
+            ZStack(alignment: .topLeading) {
+                Text(t.text).font(size: 13).color(t.kind == "peer" ? "link" : .text).lineLimit(1)
+            }.frame(width: t.kind == "peer" ? t.maxWidth : t.w + 4, height: t.h)
+        }.margin(leading: t.x, top: t.y)
+            .transition(t.kind == "peer" ? "fade/0.2|fade/0.2" : "none|fade/0.2").id(ns + "token." + t.kind)
+            .accessibility(t.text, role: "staticText")
+    }
+}
+
+component HeaderSearchRow(p, width, ns) {
+    let counter = p.count
+    ZStack(alignment: .topLeading) {
+        HStack(alignment: .top, spacing: 8) {
+            Media("search:field").frame(width: p.searchWidth, height: 30).margin(top: 5).id(ns + "field")
+            for b in searchRowButtons(p) key b.id {
+                if b.id == "count" {
+                    ZStack(alignment: .topLeading) {
+                        ZStack(alignment: .topLeading) {
+                            for value in [counter.text] key value {
+                                Text(value).font(size: 13).color(.secondary).lineLimit(1).margin(leading: searchPixelFloor((counter.width - counter.textWidth) / 2, p.scale), top: searchPixelFloor((20 - counter.textHeight) / 2, p.scale))
+                            }
+                        }.frame(width: counter.width, height: 20).animation(duration: 0.12, curve: "linear").contentTransition(counter.fadeText ? "fadeWithDefaultTiming" : "")
+                    }.frame(width: counter.width, height: 20).margin(top: 10).opacity(counter.shown ? 1 : 0).animation(duration: 0.2, curve: "easeOut").transition(counter.fadeIn ? "fade|none" : "").id(ns + "count")
+                        .accessibility(counter.text, role: "staticText")
+                } else {
+                    Image(partImage(ns, b.icon)).frame(width: b.w, height: b.h).margin(top: searchPixelFloor((40 - b.h) / 2, p.scale)).opacity(1).pressOpacity(1).disabled(!b.enabled).id(ns + b.id)
+                        .accessibility(b.label, role: "button")
+                        .onTap {
+                            if b.enabled {
+                                if b.id == "prev" {
+                                    chatHeader.previousSearchResult(ns)
+                                } else if b.id == "next" {
+                                    chatHeader.nextSearchResult(ns)
+                                } else if b.id == "from" {
+                                    chatHeader.searchFrom(ns)
+                                } else if b.id == "calendar" {
+                                    chatHeader.searchCalendar(ns)
+                                } else if b.id == "cancel" {
+                                    chatHeader.cancelSearch(ns)
+                                }
+                            }
+                        }
+                }
+            }
+        }.margin(leading: 5)
+        if count(p.tokens) > 0 {
+            ZStack(alignment: .topLeading) {
+                for t in p.tokens key t.kind {
+                    HeaderSearchToken(t: t, scale: p.scale, ns: ns)
+                }
+            }.frame(width: p.searchWidth, height: 30).margin(leading: 5, top: 5).aboveNatives().id(ns + "tokens")
+        }
+    }.frame(width: width, height: 40)
+}
+
+func searchTagCenter(height, container) = round((container - height) / 2)
+
+func searchUnlockChip(unlock) {
+    let title = l10n("SavedMessages.Tags.Unlock")
+    return [
+        "key": "unlock", "kind": "unlock", "w": unlock.w, "bg": unlock.bg,
+        "lock": unlock.lock, "lockW": unlock.lockW, "lockH": unlock.lockH, "lockY": searchTagCenter(unlock.lockH, 26),
+        "title": title, "titleX": unlock.lockW + 8, "textY": searchTagCenter(unlock.textHeight, 26),
+        "count": "", "emoji": "", "enabled": true, "label": title, "value": "",
+    ]
+}
+
+component HeaderSearchTagChip(t, ns) {
+    ZStack(alignment: .topLeading) {
+        Image(partImage(ns, t.bg)).frame(width: t.w, height: 26)
+        if t.lock != "" {
+            Image(partImage(ns, t.lock)).frame(width: t.lockW, height: t.lockH).margin(leading: 4, top: t.lockY)
+        }
+        if t.emoji != "" {
+            Media(t.emoji).frame(width: 16, height: 16).margin(leading: 5, top: t.emojiY)
+        }
+        if t.title != "" {
+            Text(t.title).font(size: 13).color(t.kind == "unlock" ? .accent : (t.selected ? "accentText" : .secondary)).lineLimit(1).margin(leading: t.titleX, top: t.textY)
+        }
+        if t.count != "" {
+            Text(t.count).font(size: 13).color(t.selected ? "accentText" : .secondary).lineLimit(1).margin(leading: t.countX, top: t.textY)
+        }
+    }.frame(width: t.w, height: 26).opacity(t.enabled ? 1 : 0.8)
+}
+
+component HeaderSearchTags(p, width, ns) {
+    ZStack(alignment: .topLeading) {
+        ScrollView(.horizontal) {
+            for t in (p.isPremium == false ? [searchUnlockChip(p.unlock)] + p.tags : p.tags) key t.key {
+                ZStack(alignment: .topLeading) {
+                    HeaderSearchTagChip(t: t, ns: ns).margin(leading: 5, top: 7)
+                        .pressScale(t.enabled ? 1.03 : 1)
+                        .pressOpacity(1)
+                        .id(t.kind == "unlock" ? ns + "unlock" : ns + "tag." + t.key)
+                        .accessibility(t.label, role: "button", value: t.value)
+                        .onTap { if t.kind == "unlock" { chatHeader.unlockSearchTags(ns) } else { if t.enabled { chatHeader.selectSearchTag(ns, t.key) } } }
+                        .onMenu { if t.kind == "tag" { chatHeader.searchTagMenu(ns, t.key) } }
+                        .onLongPress { if t.kind == "tag" { chatHeader.searchTagMenu(ns, t.key) } }
+                }.frame(width: t.w + 10, height: 40)
+            }
+        }.frame(width: width, height: 40)
+        if p.addTags != nil && p.isPremium && count(p.tags) == 0 {
+            let add = p.addTags
+            let title = l10n("ChatHeader.Search.AddTags")
+            let second = l10n("ChatHeader.Search.AddTags.Second")
+            let secondX = 46 + add.titleWidth
+            ZStack(alignment: .topLeading) {
+                Image(partImage(ns, add.bg)).frame(width: add.titleWidth + 6, height: 22).margin(leading: 24, top: 9)
+                Text(title).font(size: 13).color(.accent).lineLimit(1).margin(leading: 30, top: searchTagCenter(add.titleHeight, 40))
+                Text(second).font(size: 13).color(.secondary).lineLimit(1).margin(leading: secondX, top: searchTagCenter(add.secondHeight, 40))
+                Image(partImage(ns, add.chevron)).frame(width: add.chevronW, height: add.chevronH).margin(leading: secondX + add.secondWidth + 5, top: searchTagCenter(add.chevronH, 40) + 1)
+            }.frame(width: width, height: 40)
+                .pressScale(1.03)
+                .pressOpacity(1)
+                .id(ns + "premium")
+                .accessibility(title + " " + second, role: "button")
+                .onTap { chatHeader.searchTagsPremium(ns) }
+        }
+    }.frame(width: width, height: 40)
+}
+
+func monoforumSelectedIndex(items, selectedId) {
+    let index = findIndex(items, tab => tab.id == selectedId)
+    return index < 0 ? -1 : index + 1
+}
+
+func monoforumSpecialTitle(newChat) = newChat ? l10n("ChatMonoforum.NewChat") : l10n("Chat.MonoforumUI.AllTab")
+
+func monoforumFirstTab(newChat, selected) {
+    let title = monoforumSpecialTitle(newChat)
+    return ["id": 0, "spans": [["text": title]], "label": title, "left": 0, "icon": "", "selected": selected]
+}
+
+func monoforumSpecialTab(tab) {
+    let title = monoforumSpecialTitle(tab.mode == "new")
+    return [...tab, "label": title, "spans": [["text": "🤡  " + title]]]
+}
+
+component HeaderMonoforumTab(tab, index, selected, textY, ns, motion = false) {
+    Button {
+        ZStack(alignment: .topLeading) {
+            HStack(alignment: .top, spacing: 0) {
+                Text(spans: tab.spans).font(size: 14).color(selected ? .accent : .text).lineLimit(1)
+                if tab.icon != "" {
+                    Image(partImage(ns, tab.icon)).frame(width: tab.iconW, height: tab.iconH).margin(leading: 5).offset(y: -2)
+                }
+            }.padding(leading: tab.left ?? 10, trailing: 10).margin(top: textY)
+            if selected {
+                HStack(spacing: 0) {
+                    Rect().background(.accent).cornerRadius(2, curve: "drawn").hardEdges().fillWidth().frame(height: 6).matchedGeometry(ns + "tabsel.monoforum").animation(duration: 0.2, curve: "easeOut")
+                }.padding(leading: tab.left ?? 10, trailing: 10, top: 37)
+            }
+        }
+    }.spacing(0).frame(height: 40).pressOpacity(selected ? 1 : 0.8)
+        .transition(motion ? "fade/0.2|fade/0.2" : "")
+        .animation(duration: motion ? 0.2 : 0, curve: "easeOut")
+        .id(ns + "mf." + index)
+        .accessibility(tab.label, role: "radioButton", value: selected ? "1" : "0")
+        .onTap { chatHeader.selectMonoforum(ns, index) }
+        .onMenu { if index > 0 && tab.id >= 1 { chatHeader.monoforumMenu(ns, index) } }
+}
+
+component HeaderMonoforum(p, width, ns, motion = false) {
+    let selectedId = p.selectedId
+    let ready = p.lineHeight != nil
+    let newChat = p.hasForum && p.forumManagedByUser
+    let firstSelected = ready && (selectedId == nil || (newChat && selectedId == p.newTopicId))
+    let items = any(p.items, "mode") ? map(p.items, tab => tab.mode ? monoforumSpecialTab(tab) : tab) : p.items
+    let selectedItems = selectedId == nil ? items : map(items, tab => tab.id == selectedId ? [...tab, "selected": true] : tab)
+    let tabs = (ready ? [monoforumFirstTab(newChat, firstSelected)] : []) + selectedItems
+    let moveStart = findIndex(p.items, tab => tab.pinnedIndex != nil) + 1
+    let moveEnd = moveStart + count(p.items, tab => tab.pinnedIndex != nil)
+    let selected = firstSelected ? 0 : monoforumSelectedIndex(p.items, selectedId)
+    let textY = ready ? round((40 - p.lineHeight) / 2) - 2 : 0
+    ZStack(alignment: .topLeading) {
+        ZStack {
+            Image(partImage(ns, p.toggle)).frame(width: p.toggleW, height: p.toggleH)
+        }.frame(width: 40, height: 40)
+            .pressScale(1.03)
+            .pressOpacity(1)
+            .id(ns + "toggle")
+            .accessibility(l10n("VoiceOver.Chat.SwitchTopicsView"), role: "button")
+            .onTap { chatHeader.toggleMonoforum(ns) }
+        ZStack(alignment: .topLeading) {
+            if selected < 0 {
+                Rect().background(.accent).cornerRadius(2, curve: "drawn").hardEdges().frame(width: max(0, width - 40), height: 6).margin(top: 37)
+            }
+            ScrollView(.horizontal, reveal: ns + "mf." + selected, justify: .center) {
+                for t, i in slice(tabs, 0, moveStart) key str(t.id) {
+                    HeaderMonoforumTab(tab: t, index: i, selected: t.selected, textY: textY, ns: ns, motion: motion)
+                }
+                for t, i in slice(tabs, moveStart, moveEnd) key str(t.id) {
+                    HeaderMonoforumTab(tab: t, index: moveStart + i, selected: t.selected, textY: textY, ns: ns, motion: motion)
+                }.onMove(hold: true) { chatHeader.moveMonoforum(ns, moveStart + from, moveStart + to) }
+                for t, i in slice(tabs, moveEnd, count(tabs)) key str(t.id) {
+                    HeaderMonoforumTab(tab: t, index: moveEnd + i, selected: t.selected, textY: textY, ns: ns, motion: motion)
+                }
+                Spacer().frame(width: 5, height: 40)
+            }.frame(width: max(0, width - 40), height: 40)
+        }.frame(width: max(0, width - 40), height: 40).clip().margin(leading: 40)
+    }.frame(width: width, height: 40)
+}

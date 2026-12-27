@@ -1,0 +1,112 @@
+meta presentation = "modal"
+meta closeButton = true
+meta button = "JoinLink.Join"
+meta width = 300
+meta analytics = "link.invite_preview"
+
+import format
+import inviteJoin
+import ui
+
+state preview = nil from inviteJoin.preview()
+state phase = "preview"
+
+func nonemptyTitle(title) = (title ?? "") == "" ? " " : title
+
+func userTitle(user) =
+    user.anonymous ? l10n("ChatList.AuthorHidden") :
+    (user.firstName ?? "") != "" ? user.firstName :
+    (user.lastName ?? "") != "" ? user.lastName :
+    (user.phone ?? "") != "" ? user.phone :
+    user.firstName == nil && user.lastName == nil ? l10n("Peer.DeletedUser") : " "
+
+func filterTitle(category) {
+    let key = [
+        "1": "ChatList.Filter.Contacts",
+        "2": "ChatList.Filter.NonContacts",
+        "4": "ChatList.Filter.Groups",
+        "8": "ChatList.Filter.Channels",
+        "16": "ChatList.Filter.Bots",
+        "64": "ChatList.Filter.ReadChats",
+        "128": "ChatList.Filter.MutedChats",
+        "256": "ChatList.Filter.Archive",
+        "512": "ChatList.Filter.ExistingChats",
+        "1024": "ChatList.Filter.NewChats",
+        "2048": "ChatList.Filter.PremiumUsers",
+        "4096": "ChatList.Filter.MiniApps"
+    ][str(category)]
+    return key == nil ? " " : nonemptyTitle(l10n(key))
+}
+
+func participantTitle(peer) =
+    peer.kind == "user" ? userTitle(peer) :
+    peer.kind == "filter" ? filterTitle(peer.category) :
+    peer.kind == "repost" ? l10n("Peer.ReportStory") : nonemptyTitle(peer.title)
+
+func participantAvatar(index) = "joinLinkPreview:member:\(index)"
+
+on primary() {
+    if phase == "preview" && preview != nil {
+        phase = "joining"
+        inviteJoin.join("joinFinished")
+    }
+}
+
+on close() {
+    if phase == "preview" || phase == "joining" {
+        phase = "closed"
+        inviteJoin.cancelJoin()
+        ui.done()
+    }
+}
+
+on joinFinished(status, peer) {
+    if phase == "joining" {
+        if status == "joined" || status == "webView" {
+            phase = "finished"
+            ui.done(peer)
+            if status == "webView" { inviteJoin.openDestination() }
+        } else {
+            phase = "preview"
+            if status == "tooMuchJoined" { inviteJoin.openChannelLimit() }
+            if status == "tooMuchUsers" { ui.info(l10n("Group.UsersTooMuchError")) }
+            if status == "flood" { ui.info(l10n("JoinLink.FloodError")) }
+            if status == "requestSent" || status == "generic" { ui.info(l10n("UnknownError")) }
+        }
+    }
+}
+
+Screen {
+    if preview != nil {
+        let title = nonemptyTitle(preview.title)
+        let memberCount = preview.count ?? 0
+        let status = l10n("Peer.Status.Member_other", memberCount, format.number(memberCount))
+        VStack(spacing: 0) {
+            Image("joinLinkPreview:group").frame(width: 70, height: 70)
+            Text {
+                Span(title + "\n")
+                Span(status).font(size: 13).color(.secondary)
+            }.font(.row).textAlign(.center).padding(h: pageInset, top: 10)
+        }.padding(top: 20, bottom: 10).fillWidth().pixelCenter().id("group")
+            .accessibility(title + "\n" + status, role: "staticText")
+        let participants = slice(preview.participants ?? [], 0, 3)
+        if count(participants) > 0 {
+            let remaining = max(0, memberCount - count(participants))
+            let names = map(participants, p => participantTitle(p))
+            SectionGap()
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    for p, index in participants key participantAvatar(index) {
+                        let avatar = participantAvatar(index)
+                        Image(avatar).frame(width: 50, height: 50).id(avatar)
+                    }
+                    if remaining > 0 {
+                        Image("joinLinkPreview:remaining:\(remaining)").frame(width: 50, height: 50).id("remaining")
+                    }
+                }
+            }.padding(bottom: 20).fillWidth().pixelCenter().id("participants")
+                .accessibility(l10n("VoiceOver.Common.Members"), role: "staticText",
+                    value: join(names, ", ") + (remaining > 0 ? ", +\(remaining)" : ""))
+        }
+    }
+}
